@@ -149,3 +149,27 @@ def test_unverified_fingerprint_capture_never_authorizes_a_signal(board, monkeyp
     monkeypatch.setattr(kb, "_pid_alive", lambda pid: False)
     assert kb.release_stale_claims(conn, signal_fn=sig) == 1
     assert killed == [] and kb.get_task(conn, tid2).status == "ready"
+
+
+def _shifted(fingerprint: str, delta: int) -> str:
+    epoch, _, start = fingerprint.partition("|")
+    return f"{epoch}|{int(start) + delta}"
+
+
+def test_start_time_drift_within_tolerance_keeps_the_live_worker(board):
+    """macOS re-reads a live worker's start time several whole seconds off its spawn-time value
+    (observed +2..+4 s). The crash sweep must keep that worker, not reclaim it and spawn a duplicate."""
+    conn = board
+    live = kbd._process_fingerprint(os.getpid())
+    for delta in (400, -400, kbd.WORKER_START_TIME_DRIFT_TOLERANCE):
+        assert kbd._worker_alive(os.getpid(), _shifted(live, delta)) is True
+    tid = _claimed_running(conn, pid=os.getpid(), started_at=_shifted(live, 400))
+    kbd.detect_crashed_workers(conn)
+    assert kb.get_task(conn, tid).status == "running"
+
+
+def test_start_time_beyond_tolerance_or_other_boot_is_foreign(board):
+    live = kbd._process_fingerprint(os.getpid())
+    assert kbd._worker_alive(os.getpid(), _shifted(live, kbd.WORKER_START_TIME_DRIFT_TOLERANCE + 1)) is False
+    assert kbd._worker_alive(os.getpid(), "deadbeef-boot:1|" + live.partition("|")[2]) is False
+    assert kbd._worker_alive(os.getpid(), live.partition("|")[0] + "|junk") is False

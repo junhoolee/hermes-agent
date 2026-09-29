@@ -403,15 +403,38 @@ def _pid_recycled(pid: Optional[int], started_at) -> bool:
     if started_at == UNVERIFIED_WORKER_FINGERPRINT:
         return True
     if isinstance(started_at, str) and "|" in started_at:
-        return _process_fingerprint(int(pid)) != started_at
-    from gateway.status import _start_times_agree, get_process_start_time
+        # "<instantiation epoch>|<start time>": the epoch half is the reboot witness and stays
+        # exact; the start-time half is re-read live and drifts on macOS (psutil folds whole-second
+        # kern.boottime steps into create_time(), observed +2..+4 s on a live worker), so an exact
+        # string compare declared live workers dead and spawned duplicates beside them.
+        current = _process_fingerprint(int(pid))
+        if current is None:
+            return True
+        cur_epoch, _, cur_start = current.partition("|")
+        rec_epoch, _, rec_start = started_at.partition("|")
+        if cur_epoch != rec_epoch:
+            return True
+        return not _start_times_within_drift(cur_start, rec_start)
+    from gateway.status import get_process_start_time
     current = get_process_start_time(int(pid))
     if current is None:
         return True
+    return not _start_times_within_drift(current, started_at)
+
+
+# Tolerance, in native start-time units (x100 on both Linux /proc ticks and psutil centiseconds),
+# for the live re-read of a worker's start time. 60 s absorbs clock-step drift; a recycled PID
+# needs the PID space to wrap within that window, which does not happen in practice.
+WORKER_START_TIME_DRIFT_TOLERANCE = 6000
+
+
+def _start_times_within_drift(current, recorded) -> bool:
+    """Same process incarnation: both readings positive and within the drift tolerance. Junk -> False."""
     try:
-        return not _start_times_agree(current, started_at)
+        cur, rec = int(current), int(recorded)
     except (TypeError, ValueError):
-        return True
+        return False
+    return cur > 0 and rec > 0 and abs(cur - rec) <= WORKER_START_TIME_DRIFT_TOLERANCE
 
 
 def _kill_fn(signal_fn) -> Optional[Callable[[int, int], None]]:
