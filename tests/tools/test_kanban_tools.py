@@ -1195,3 +1195,25 @@ def test_attach_url_happy_path_public_host(worker_env, default_url_guard, monkey
         assert Path(atts[0].stored_path).read_bytes() == payload
     finally:
         conn.close()
+
+
+def test_create_slack_thread_subscription_anchors_parent_chat(monkeypatch, worker_env):
+    """A Slack thread subscription records its channel as ``parent_chat_id`` so the gateway
+    notifier's profile_routes gate can match a channel-level route instead of dropping the row."""
+    from tools import kanban_tools as kt
+    monkeypatch.setenv("HERMES_SESSION_PLATFORM", "slack")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_ID", "C0CHANNEL")
+    monkeypatch.setenv("HERMES_SESSION_THREAD_ID", "1700000000.000100")
+    monkeypatch.setenv("HERMES_SESSION_CHAT_TYPE", "group")
+    monkeypatch.delenv("HERMES_SESSION_PARENT_CHAT_ID", raising=False)
+
+    origin = kt._resolve_notify_target()
+    assert origin is not None
+    assert origin["delivery_metadata"]["parent_chat_id"] == "C0CHANNEL"
+
+    # An explicit anchor from the session wins; a non-thread Slack chat gets none.
+    monkeypatch.setenv("HERMES_SESSION_PARENT_CHAT_ID", "C0EXPLICIT")
+    assert kt._resolve_notify_target()["delivery_metadata"]["parent_chat_id"] == "C0EXPLICIT"
+    monkeypatch.delenv("HERMES_SESSION_PARENT_CHAT_ID", raising=False)
+    monkeypatch.delenv("HERMES_SESSION_THREAD_ID", raising=False)
+    assert "parent_chat_id" not in (kt._resolve_notify_target()["delivery_metadata"] or {})

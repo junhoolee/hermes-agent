@@ -1094,11 +1094,16 @@ def _resolve_notify_target() -> Optional[dict[str, Any]]:
     if not notifier_profile:
         from hermes_cli.profiles import current_profile_name
         notifier_profile = current_profile_name("default")
+    parent_chat_id = env("HERMES_SESSION_PARENT_CHAT_ID", "")
+    if not parent_chat_id and thread_id and platform.lower() == "slack":
+        # A Slack thread lives inside its channel (chat_id); without this anchor the notifier's
+        # fail-closed profile_routes gate drops the row whenever any channel route exists.
+        parent_chat_id = chat_id
     delivery_metadata: dict[str, Any] = {
         k: v for k, v in (
             ("thread_id", thread_id), ("chat_type", chat_type),
             ("scope_id", env("HERMES_SESSION_SCOPE_ID", "")),
-            ("parent_chat_id", env("HERMES_SESSION_PARENT_CHAT_ID", "")),
+            ("parent_chat_id", parent_chat_id),
         ) if v}
     if (platform.lower() == "telegram" and thread_id
             and (chat_type or "").lower() in {"dm", "direct", "private"}):
