@@ -87,8 +87,16 @@ _SLACK_LINK_RE = re.compile(
 _SLACK_MENTION_RE = re.compile(
     r"<(@[A-Z0-9]+|#[A-Z0-9]+|!subteam\^[A-Z0-9]+|!(?:here|channel|everyone))(?:\|[^>]*)?>"
 )
-_BOLD_RE = re.compile(r"(?:\*\*|__)(.+?)(?:\*\*|__)")
-_ITALIC_RE = re.compile(r"(?<![\*_])(?:\*|_)(?![\*_\s])(.+?)(?<![\*_\s])(?:\*|_)(?![\*_])")
+# Underscore emphasis follows CommonMark's intraword rule: ``_``/``__`` only
+# open after and close before a non-word character.  Otherwise emoji
+# shortcodes (``:white_check_mark:``) and identifiers (``snake_case_name``)
+# were split into italic runs and rendered as ``:white*check*mark:``.
+# ``*``/``**`` still match intraword, as in CommonMark.
+_BOLD_RE = re.compile(r"\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)")
+_ITALIC_RE = re.compile(
+    r"(?<![\*_])\*(?![\*_\s])(.+?)(?<![\*_\s])\*(?![\*_])"
+    r"|(?<![\w\*])_(?![\*_\s])(.+?)(?<![\*_\s])_(?![\w\*])"
+)
 _STRIKE_RE = re.compile(r"~~(.+?)~~")
 
 
@@ -171,7 +179,8 @@ def _inline_elements(text: str) -> list[dict[str, Any]]:
                 _walk_emphasis(s[: m.start()], style)
                 inner_style = dict(style)
                 inner_style[key] = True
-                _walk_emphasis(m.group(1), inner_style)
+                inner = next(g for g in m.groups() if g is not None)
+                _walk_emphasis(inner, inner_style)
                 _walk_emphasis(s[m.end() :], style)
                 return
         # Base case: split on mention tokens at the leaf so emphasis spans
